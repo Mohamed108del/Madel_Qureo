@@ -1,0 +1,112 @@
+name: Build M.ADEL Android APK & AAB
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Production Backend API Base URL (HTTPS)"
+        required: false
+        default: "https://api.example.com"
+  push:
+    branches: [main, master]
+    paths:
+      - "android_app/**"
+      - "M_ADEL_NATIVE/android_app/**"
+      - ".github/workflows/build-android-apk.yml"
+
+jobs:
+  build-android:
+    name: Build Release APK & AAB
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate Flutter app directory
+        id: locate
+        run: |
+          if [ -d "M_ADEL_NATIVE/android_app" ]; then
+            echo "app_dir=M_ADEL_NATIVE/android_app" >> "$GITHUB_OUTPUT"
+          elif [ -d "android_app" ]; then
+            echo "app_dir=android_app" >> "$GITHUB_OUTPUT"
+          else
+            echo "Could not find android_app directory" >&2
+            exit 1
+          fi
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Prepare clean Android Gradle wrapper & overlay source
+        run: |
+          APP_DIR="${{ steps.locate.outputs.app_dir }}"
+          STAGE_DIR="$RUNNER_TEMP/m_adel_build"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR"
+
+          # Generate version-matched Android Gradle project & launcher assets
+          flutter create \
+            --platforms=android \
+            --org com.madel \
+            --project-name m_adel_native \
+            "$STAGE_DIR"
+
+          # Overlay our native Flutter source, tests, pubspec, and strict HTTPS Android config
+          rm -rf "$STAGE_DIR/lib" "$STAGE_DIR/test"
+          cp -r "$APP_DIR/lib" "$STAGE_DIR/lib"
+          cp -r "$APP_DIR/test" "$STAGE_DIR/test"
+          cp "$APP_DIR/pubspec.yaml" "$STAGE_DIR/pubspec.yaml"
+          cp "$APP_DIR/android/app/src/main/AndroidManifest.xml" \
+             "$STAGE_DIR/android/app/src/main/AndroidManifest.xml"
+          mkdir -p "$STAGE_DIR/android/app/src/main/res/xml"
+          cp "$APP_DIR/android/app/src/main/res/xml/network_security_config.xml" \
+             "$STAGE_DIR/android/app/src/main/res/xml/network_security_config.xml"
+
+      - name: Install dependencies
+        working-directory: ${{ runner.temp }}/m_adel_build
+        run: flutter pub get
+
+      - name: Run static analysis
+        working-directory: ${{ runner.temp }}/m_adel_build
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run unit tests
+        working-directory: ${{ runner.temp }}/m_adel_build
+        run: flutter test
+
+      - name: Build Release APK
+        working-directory: ${{ runner.temp }}/m_adel_build
+        env:
+          API_URL: ${{ inputs.api_base_url || secrets.API_BASE_URL || 'https://api.example.com' }}
+        run: flutter build apk --release --dart-define=API_BASE_URL="$API_URL"
+
+      - name: Build Release AAB
+        working-directory: ${{ runner.temp }}/m_adel_build
+        env:
+          API_URL: ${{ inputs.api_base_url || secrets.API_BASE_URL || 'https://api.example.com' }}
+        run: flutter build appbundle --release --dart-define=API_BASE_URL="$API_URL"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: M_ADEL_app-release-apk
+          path: ${{ runner.temp }}/m_adel_build/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
+
+      - name: Upload AAB Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: M_ADEL_app-release-aab
+          path: ${{ runner.temp }}/m_adel_build/build/app/outputs/bundle/release/app-release.aab
+          retention-days: 30

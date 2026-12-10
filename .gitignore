@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+*.db
+.pytest_cache/
+backend_extensions/uploads/
+android_app/build/
+android_app/.dart_tool/

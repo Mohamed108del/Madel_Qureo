@@ -1,0 +1,37 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: m_adel_native
+      POSTGRES_USER: madel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_prod}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U madel -d m_adel_native"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    image: python:3.12-slim
+    working_dir: /app
+    volumes:
+      - ..:/app
+    environment:
+      DATABASE_URL: postgresql+psycopg2://madel:${POSTGRES_PASSWORD:-change_me_in_prod}@postgres:5432/m_adel_native
+      MADEL_JWT_SECRET: ${MADEL_JWT_SECRET:-change_me_in_prod}
+      MADEL_ADMIN_USER: ${MADEL_ADMIN_USER:-admin}
+      MADEL_ADMIN_PASSWORD: ${MADEL_ADMIN_PASSWORD:-change_me_in_prod}
+    command: >
+      sh -c "pip install -q fastapi uvicorn sqlalchemy alembic pydantic PyJWT psycopg2-binary &&
+             cd /app/database && alembic upgrade head &&
+             cd /app && uvicorn backend_extensions.main:app --host 0.0.0.0 --port 8090"
+    ports:
+      - "8090:8090"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:

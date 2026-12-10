@@ -1,0 +1,126 @@
+{
+  "en.py": {
+    "sha256": "d19f478c9bb5423961570b6fc309a888f3bca431dbbf7d5fbf7f40e052f900fb",
+    "size": 8206
+  },
+  "qureo-web/.dockerignore": {
+    "sha256": "eef65080facdeab00f8dee642f4d11ed94481751108d80f696996e1902d3e35e",
+    "size": 46
+  },
+  "qureo-web/.env": {
+    "sha256": "72892c4fb3bfe7723cae40c15f983838801eb8a3a78f078d5e10823b32381f7d",
+    "size": 72
+  },
+  "qureo-web/.gitignore": {
+    "sha256": "1e0e527f1cdc62427e8d0f839746fa688636b178e4130b8961336af84cc20841",
+    "size": 75
+  },
+  "qureo-web/.tofas_cache": {
+    "sha256": "3cbfbba07b3c0a206e67862b20baa2cf14eeb47c25c0d6816a95b80db8d4a56a",
+    "size": 4213
+  },
+  "qureo-web/app.py": {
+    "sha256": "aa41084139a5b1e2e65970694743d96add6a69860ab22abce4039e538fa0f256",
+    "size": 11442
+  },
+  "qureo-web/catalog.py": {
+    "sha256": "5500f86ba03ecb2bc8d266ce6c70c0bcfe2704fc99b539e96188f80da640dabf",
+    "size": 7435
+  },
+  "qureo-web/Dockerfile": {
+    "sha256": "5ea0509401b9d9213a1faaf2d1d99023d3a712d558ad200f399b83542a0956d9",
+    "size": 410
+  },
+  "qureo-web/jobs.py": {
+    "sha256": "33a3b45821f88cae39c941358362cbcbb7164f0d2c1072993a6789a477b2c5cd",
+    "size": 19756
+  },
+  "qureo-web/README.md": {
+    "sha256": "d0fcda7730ff4aed4d3f531678910f93e294f50fd27336602316631e59de20b4",
+    "size": 10151
+  },
+  "qureo-web/requirements.txt": {
+    "sha256": "13d6335c84b62fedc6453f9b8778de188c83d43deabdecb36a0168fc731a9bae",
+    "size": 59
+  },
+  "qureo-web/solvers.py": {
+    "sha256": "66abf832714418c6d7c44674c36bf82c72bf1854fe2b557f2dbd12f025ea2e2d",
+    "size": 44352
+  },
+  "qureo-web/static/css/styles.css": {
+    "sha256": "842bca5b9f2162748e87f50d4eac136f0ea5c0304221a65fa7a0a4b242d2dcc4",
+    "size": 65354
+  },
+  "qureo-web/static/fonts/fonts.css": {
+    "sha256": "ae68aa6c2d4713867f378ad6596d50f4a006c5caaf58ec41a7f784a70b608259",
+    "size": 4568
+  },
+  "qureo-web/static/fonts/tajawal-400-arabic.woff2": {
+    "sha256": "6c9081fd00db08800850fa7d214593aa94992be5159e97557aa60197252cb95a",
+    "size": 8932
+  },
+  "qureo-web/static/fonts/tajawal-400-latin.woff2": {
+    "sha256": "b081f7bf790678b56a2c0502651d6873cbabc09e78fe40655df15f918b1e369b",
+    "size": 10256
+  },
+  "qureo-web/static/fonts/tajawal-500-arabic.woff2": {
+    "sha256": "4255019c1cd986f7cda7869df69baf72730d61304ae14baba4acfeb13085da54",
+    "size": 8940
+  },
+  "qureo-web/static/fonts/tajawal-500-latin.woff2": {
+    "sha256": "9986de5db80ec050300f1cea25d651a5779ae62b91a39b5667ac23d0c7668cbb",
+    "size": 9900
+  },
+  "qureo-web/static/fonts/tajawal-700-arabic.woff2": {
+    "sha256": "fa5e72326681abee3a4952be582e1c2c2abb27932ef262610c078ce89541f919",
+    "size": 9024
+  },
+  "qureo-web/static/fonts/tajawal-700-latin.woff2": {
+    "sha256": "de8f431c146ab1feb612cb7ced0842ae5c4e2f12067d13db0badeca73977200b",
+    "size": 9996
+  },
+  "qureo-web/static/fonts/tajawal-800-arabic.woff2": {
+    "sha256": "5fa525682b4805d95c59943bc4405b993dc9e028fd93cb96f4b50911f3b428b7",
+    "size": 9448
+  },
+  "qureo-web/static/fonts/tajawal-800-latin.woff2": {
+    "sha256": "00241262004f96088a827ad4c5d423dbbc0648224e1cd990e5e5ff8e912157c9",
+    "size": 10584
+  },
+  "qureo-web/static/index.html": {
+    "sha256": "386b489a220d61a749c9091890cfd70a0385f9687159e06441c877f34627141e",
+    "size": 30969
+  },
+  "qureo-web/static/js/app.js": {
+    "sha256": "b990a085090fd4a49ba04e352f85069705239de434aa2968a0cfdd780faff0bd",
+    "size": 55004
+  },
+  "qureo-web/store.py": {
+    "sha256": "1bcc9104588ab53f2d66d8f2be3f3a0b7fd2a2d35620b136ace8f035d74fd5e5",
+    "size": 21240
+  },
+  "qureo-web/store_data.json": {
+    "sha256": "08bd0f8b48dc5190a7b6cd253446a609b4bd78000a4c8ef022d3b740b2513c7c",
+    "size": 4411
+  },
+  "qureo-web/uploads/ORD-2A499CE0.jpg": {
+    "sha256": "e52a7f7cd650641447ae361ddbcb6f344256409dfa04ab325209e51e25366a4f",
+    "size": 22204
+  },
+  "qureo-web/uploads/ORD-2AE7FBE1.png": {
+    "sha256": "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460",
+    "size": 68
+  },
+  "qureo-web/uploads/ORD-56732F83.jpg": {
+    "sha256": "434dff17f628521068cdf3a2d04a3169de5aee92a3100c3f51b67f5fc8fcb50f",
+    "size": 52891
+  },
+  "qureo-web/uploads/ORD-58F666DE.jpg": {
+    "sha256": "434dff17f628521068cdf3a2d04a3169de5aee92a3100c3f51b67f5fc8fcb50f",
+    "size": 52891
+  },
+  "qureo-web/uploads/ORD-8832D49F.jpg": {
+    "sha256": "e6628e2773ae750fbcfae41371196b157f535edbd0d00f1dca981badc35d9ca3",
+    "size": 69873
+  }
+}
