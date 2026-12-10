@@ -17,8 +17,8 @@ class StartScreen extends StatefulWidget {
 class _StartScreenState extends State<StartScreen> {
   final _idCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
+  bool _hidePass = true;
   bool _demo = false;
-  bool _busy = false;
 
   @override
   void dispose() {
@@ -30,96 +30,219 @@ class _StartScreenState extends State<StartScreen> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
+    final cs = Theme.of(context).colorScheme;
+    final mainGrades = c.grades.where((g) => !g.isSolo && !g.isNew).toList();
+    final extraGrades = c.grades.where((g) => g.isSolo || g.isNew).toList();
     final matching = c.grades.where((g) => g.id == c.selectedGradeId).toList();
     final activeGrade = matching.isNotEmpty ? matching.first : (c.grades.isNotEmpty ? c.grades.first : null);
+    final isQureoSelected = c.selectedGradeId == '1' || c.selectedGradeId == '2' || c.selectedGradeId == 'real_fix';
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: c.grades.map((g) {
-            final selected = g.id == c.selectedGradeId;
-            final isDanger = g.theme == 'danger' || g.id == 'real_fix';
-            return ChoiceChip(
-              selected: selected,
-              selectedColor: isDanger ? const Color(0xFFE11D48) : null,
-              label: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(g.name),
-                  if (g.isNew) ...[const SizedBox(width: 6), PulsingBadge.newTag()],
-                ],
+        Text('// جلسة جديدة', style: TextStyle(color: cs.secondary, fontWeight: FontWeight.w800, fontSize: 12)),
+        const SizedBox(height: 4),
+        const Text('ابدأ الحل', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+        const SizedBox(height: 14),
+
+        // 01: الصف الدراسي (أولى ثانوي | تانية ثانوي)
+        Row(
+          children: mainGrades.map((g) {
+            final sel = g.id == c.selectedGradeId;
+            return Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: sel ? cs.primary.withValues(alpha: 0.18) : null,
+                    side: BorderSide(color: sel ? cs.primary : cs.onSurface.withValues(alpha: 0.2)),
+                  ),
+                  onPressed: () => c.setTab(1, gradeId: g.id),
+                  child: Text(g.name, style: const TextStyle(fontWeight: FontWeight.w800)),
+                ),
               ),
-              onSelected: (_) => c.setTab(1, gradeId: g.id),
             );
           }).toList(),
         ),
-        const SizedBox(height: 14),
-        if (activeGrade != null)
-          ...activeGrade.items.map((item) {
-            final unlocked = c.isCourseKeyUnlocked(item.key);
-            return RadioListTile<String>(
-              value: item.key,
-              groupValue: c.selectedCourseKey,
-              onChanged: (v) {
-                c.selectedCourseKey = v;
-                setState(() {});
-              },
-              title: Row(
-                children: [
-                  Expanded(child: Text(item.title + (unlocked ? ' — ${widget.s.oneTimeSolve}' : ''))),
-                  if (unlocked) PulsingBadge.active(label: widget.s.activeBadge),
-                ],
+        const SizedBox(height: 8),
+
+        // الصف الثاني المنفصل: TOFAS + الزر الأحمر (حل حقيقي بدون تخطي)
+        Column(
+          children: extraGrades.map((g) {
+            final sel = g.id == c.selectedGradeId;
+            final isDanger = g.theme == 'danger' || g.id == 'real_fix';
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+                    backgroundColor: isDanger
+                        ? (sel ? const Color(0xFFE11D48) : const Color(0xFFE11D48).withValues(alpha: 0.14))
+                        : (sel ? cs.primary.withValues(alpha: 0.18) : null),
+                    foregroundColor: isDanger ? (sel ? Colors.white : const Color(0xFFFDA4AF)) : null,
+                    side: BorderSide(
+                      color: isDanger
+                          ? const Color(0xFFFB7185)
+                          : (sel ? cs.primary : cs.onSurface.withValues(alpha: 0.2)),
+                    ),
+                  ),
+                  onPressed: () => c.setTab(1, gradeId: g.id),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Flexible(child: Text(g.name, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w800))),
+                      if (g.isNew) ...[const SizedBox(width: 8), PulsingBadge.newTag()],
+                    ],
+                  ),
+                ),
               ),
-              subtitle: Text(item.desc, style: const TextStyle(fontSize: 12)),
             );
-          }),
+          }).toList(),
+        ),
+
+        const SizedBox(height: 10),
+        if (activeGrade != null)
+          Card(
+            child: Column(
+              children: activeGrade.items.map((item) {
+                final unlocked = c.isCourseKeyUnlocked(item.key);
+                final sel = c.selectedCourseKey == item.key;
+                return ListTile(
+                  selected: sel,
+                  onTap: () {
+                    c.selectedCourseKey = item.key;
+                    c.fetchedChapters = [];
+                    c.selectedChapterIds.clear();
+                    setState(() {});
+                  },
+                  leading: Icon(sel ? Icons.radio_button_checked : Icons.radio_button_off, color: cs.primary),
+                  title: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          item.title + (unlocked ? ' — ${widget.s.oneTimeSolve}' : ''),
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                        ),
+                      ),
+                      if (unlocked) PulsingBadge.active(label: widget.s.activeBadge),
+                    ],
+                  ),
+                  subtitle: Text(item.desc, style: const TextStyle(fontSize: 12)),
+                );
+              }).toList(),
+            ),
+          ),
+
         const SizedBox(height: 12),
         TextField(
           controller: _idCtrl,
           enabled: !_demo,
-          decoration: const InputDecoration(labelText: 'كود الطالب / Username'),
+          decoration: const InputDecoration(
+            labelText: 'كود الطالب / Username',
+            prefixIcon: Icon(Icons.badge_outlined),
+          ),
         ),
         const SizedBox(height: 10),
         TextField(
           controller: _passCtrl,
           enabled: !_demo,
-          obscureText: true,
-          decoration: const InputDecoration(labelText: 'كلمة المرور'),
+          obscureText: _hidePass,
+          decoration: InputDecoration(
+            labelText: 'كلمة المرور',
+            prefixIcon: const Icon(Icons.lock_outline),
+            suffixIcon: IconButton(
+              icon: Icon(_hidePass ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+              onPressed: () => setState(() => _hidePass = !_hidePass),
+            ),
+          ),
         ),
+
+        // اختيار الفصول لمواد Qureo
+        if (isQureoSelected && !_demo) ...[
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('اختيار الفصول (اختياري)', style: TextStyle(fontWeight: FontWeight.w800)),
+                      OutlinedButton.icon(
+                        onPressed: c.loadingChapters
+                            ? null
+                            : () => c.fetchChaptersForPicker(_idCtrl.text, _passCtrl.text),
+                        icon: const Icon(Icons.list_alt_rounded, size: 18),
+                        label: Text(c.loadingChapters ? 'جاري الجلب…' : 'جلب الفصول'),
+                      ),
+                    ],
+                  ),
+                  if (c.chapterError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(c.chapterError!, style: const TextStyle(color: Color(0xFFFB7185), fontSize: 12)),
+                    ),
+                  if (c.fetchedChapters.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        TextButton(onPressed: () => c.selectAllChapters(true), child: const Text('تحديد الكل')),
+                        TextButton(onPressed: () => c.selectAllChapters(false), child: const Text('إلغاء الكل')),
+                        const Spacer(),
+                        Text('${c.selectedChapterIds.length}/${c.fetchedChapters.length} فصل',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      ],
+                    ),
+                    SizedBox(
+                      height: 200,
+                      child: ListView.builder(
+                        itemCount: c.fetchedChapters.length,
+                        itemBuilder: (_, i) {
+                          final ch = c.fetchedChapters[i];
+                          final idStr = ch.id.toString();
+                          return CheckboxListTile(
+                            dense: true,
+                            value: c.selectedChapterIds.contains(idStr),
+                            onChanged: (_) => c.toggleChapter(idStr),
+                            title: Text('${ch.seq}. ${ch.title}', style: const TextStyle(fontSize: 13)),
+                            secondary: ch.isCompleted
+                                ? const Icon(Icons.check_circle, color: Color(0xFF34D399), size: 18)
+                                : const Icon(Icons.radio_button_unchecked, size: 18),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+
+        const SizedBox(height: 6),
         SwitchListTile(
           value: _demo,
           onChanged: (v) => setState(() => _demo = v),
-          title: const Text('وضع تجريبي (محاكاة)'),
+          title: const Text('وضع تجريبي', style: TextStyle(fontWeight: FontWeight.w800)),
+          subtitle: const Text('محاكاة كاملة من غير حساب حقيقي'),
         ),
-        const SizedBox(height: 12),
-        FilledButton(
-          onPressed: _busy || c.selectedCourseKey == null
-              ? null
-              : () async {
-                  setState(() => _busy = true);
-                  try {
-                    final res = await c.api.postJson('/api/v2/jobs', {
-                      'course_key': c.selectedCourseKey,
-                      'demo': _demo,
-                      'student_id': _idCtrl.text.trim(),
-                    });
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('بدأت العملية #${res['job_id']} (${res['mode']})')),
-                      );
-                    }
-                    await c.refreshStore();
-                  } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
-                    }
-                  } finally {
-                    if (mounted) setState(() => _busy = false);
-                  }
-                },
-          child: Text(_busy ? 'جاري البدء…' : widget.s.startNow),
+        const SizedBox(height: 10),
+        FilledButton.icon(
+          onPressed: () {
+            if (!_demo && (_idCtrl.text.trim().length < 4 || _passCtrl.text.isEmpty)) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('اكتب كود الطالب (4 أرقام على الأقل) وكلمة المرور.')),
+              );
+              return;
+            }
+            c.startSolving(studentId: _idCtrl.text, password: _passCtrl.text, demo: _demo);
+          },
+          icon: const Icon(Icons.play_arrow_rounded),
+          label: Text(widget.s.startNow),
         ),
       ],
     );
@@ -141,8 +264,8 @@ class AccountScreen extends StatelessWidget {
         Card(
           child: ListTile(
             leading: const Icon(Icons.verified_user_rounded),
-            title: Text(acc?.code ?? 'M.Adel------', style: const TextStyle(fontWeight: FontWeight.w900)),
-            subtitle: Text('${s.diamonds}: ${acc?.diamonds ?? 5}'),
+            title: Text(acc.code, style: const TextStyle(fontWeight: FontWeight.w900)),
+            subtitle: Text('${s.diamonds}: ${acc.diamonds}  •  مواد مفعّلة: ${acc.entitlements.length}'),
           ),
         ),
         const SizedBox(height: 14),
