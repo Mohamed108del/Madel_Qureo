@@ -51,6 +51,25 @@ except ValueError:
     TIMEOUT = 20
 
 
+def _apply_proxy(session):
+    """تطبيق بروكسي اختياري من SOLVER_PROXY_URL عند التشغيل من سيرفرات خارج مصر."""
+    proxy_url = (os.environ.get("SOLVER_PROXY_URL") or "").strip()
+    if proxy_url:
+        session.proxies.update({"http": proxy_url, "https": proxy_url})
+
+
+def _is_geo_or_waf_block(resp):
+    """اكتشاف حظر CloudFront/WAF أو استبدال استجابة API بصفحة HTML."""
+    if resp is None:
+        return False
+    ctype = (resp.headers.get("content-type") or "").lower()
+    head = (getattr(resp, "text", "") or "").lstrip()[:200].lower()
+    is_html = "text/html" in ctype or head.startswith("<!doctype html") or head.startswith("<html")
+    if resp.status_code == 403 and (is_html or "cloudfront" in head):
+        return True
+    return is_html
+
+
 def _short_err(resp):
     """مقتطف قصير وآمن من استجابة الخطأ لأغراض السجل بدون كشف أسرار."""
     if resp is None:
@@ -137,6 +156,7 @@ class QureoClient(_Hooks):
     def __init__(self, stop=None, event=None):
         super().__init__(stop=stop, event=event)
         self.session = requests.Session()
+        _apply_proxy(self.session)
         self.session.headers.update({
             "User-Agent": UA_CHROME,
             "Content-Type": "application/json",
@@ -156,6 +176,9 @@ class QureoClient(_Hooks):
             timeout=TIMEOUT,
         )
         self.emit("info", text=f"استجابة بوابة Qureo: HTTP {r.status_code}")
+        if _is_geo_or_waf_block(r):
+            self.emit("err", text="منصة Qureo رفضت الاتصال من السيرفر الخارجي (CloudFront/HTML Block) — يتطلب IP مصري أو SOLVER_PROXY_URL.")
+            raise SolverError("منصة Qureo محظورة على السيرفرات الخارجية (مطلوب تشغيل محلي من مصر أو SOLVER_PROXY_URL مصري في .env).")
         if r.status_code not in (200, 302, 303):
             detail = _short_err(r)
             self.emit("err", text=f"فشل دخول Qureo ({detail})")
@@ -163,6 +186,9 @@ class QureoClient(_Hooks):
         self.emit("info", text=f"GET {self.USERINFO}")
         u = self.session.get(self.USERINFO, timeout=TIMEOUT)
         self.emit("info", text=f"استجابة بيانات الطالب Qureo: HTTP {u.status_code}")
+        if _is_geo_or_waf_block(u):
+            self.emit("err", text="منصة Qureo أعادت صفحة HTML بدل JSON (قيود منطقة CloudFront) — شغّل من مصر أو أضف SOLVER_PROXY_URL مصري في .env.")
+            raise SolverError("منصة Qureo محظورة جغرافياً على السيرفر الخارجي (مطلوب تشغيل محلي من مصر أو SOLVER_PROXY_URL مصري في .env).")
         self.userinfo = safe_json(u) or {}
         if not self.userinfo.get("id"):
             detail = _short_err(u)
@@ -755,6 +781,7 @@ class SPXClient(_Hooks):
     def __init__(self, stop=None, event=None):
         super().__init__(stop=stop, event=event)
         self.session = requests.Session()
+        _apply_proxy(self.session)
         self.session.headers.update({
             "User-Agent": UA_FIREFOX,
             "Accept": "application/json, text/plain, */*",
@@ -775,6 +802,9 @@ class SPXClient(_Hooks):
         )
         body = safe_json(r) or {}
         self.emit("info", text=f"استجابة SPX Login: HTTP {r.status_code}")
+        if _is_geo_or_waf_block(r):
+            self.emit("err", text="حماية CloudFront على SPX حظرت اتصال السيرفر الأجنبي (HTTP 403) — شغّل من مصر أو أضف SOLVER_PROXY_URL مصري في .env.")
+            raise SolverError("منصة SPX محظورة على السيرفرات الخارجية (مطلوب تشغيل محلي من مصر أو SOLVER_PROXY_URL مصري في .env).")
         if r.status_code != 200 or not body.get("success"):
             detail = _short_err(r)
             self.emit("err", text=f"فشل دخول SPX ({detail})")
@@ -1057,6 +1087,7 @@ class TofasClient(_Hooks):
     def __init__(self, stop=None, event=None):
         super().__init__(stop=stop, event=event)
         self.session = requests.Session()
+        _apply_proxy(self.session)
         self.session.headers.update({
             "accept": "application/json, text/plain, */*",
             "content-type": "application/json",
@@ -1075,6 +1106,9 @@ class TofasClient(_Hooks):
             timeout=TIMEOUT,
         )
         self.emit("info", text=f"استجابة TOFAS Login: HTTP {r.status_code}")
+        if _is_geo_or_waf_block(r):
+            self.emit("err", text="حماية CloudFront على TOFAS حظرت اتصال السيرفر الأجنبي (HTTP 403) — شغّل من مصر أو أضف SOLVER_PROXY_URL مصري في .env.")
+            raise SolverError("منصة TOFAS محظورة على السيرفرات الخارجية (مطلوب تشغيل محلي من مصر أو SOLVER_PROXY_URL مصري في .env).")
         if r.status_code != 200:
             detail = _short_err(r)
             self.emit("err", text=f"فشل دخول TOFAS ({detail})")
