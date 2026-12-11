@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+screenshots/
+.env
+store_data.json
+uploads/
+.tofas_cache
