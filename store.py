@@ -11,10 +11,8 @@ from email.message import EmailMessage
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-_WRITABLE_DIR = Path("/tmp/madel_qureo") if os.environ.get("VERCEL") else BASE_DIR
-_WRITABLE_DIR.mkdir(parents=True, exist_ok=True)
-DATA_PATH = _WRITABLE_DIR / "store_data.json"
-UPLOADS_DIR = _WRITABLE_DIR / "uploads"
+DATA_PATH = BASE_DIR / "store_data.json"
+UPLOADS_DIR = BASE_DIR / "uploads"
 ENV_PATH = BASE_DIR / ".env"
 
 _LOCK = threading.Lock()

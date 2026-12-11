@@ -12,14 +12,59 @@
 
 import difflib
 import json
+import os
 import re
+import tempfile
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 
-TIMEOUT = 20
+_BASE_DIR = Path(__file__).resolve().parent
+
+
+def _load_dotenv():
+    env_path = _BASE_DIR / ".env"
+    if not env_path.exists():
+        return
+    try:
+        for raw in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k and k not in os.environ:
+                os.environ[k] = v
+    except OSError:
+        pass
+
+
+_load_dotenv()
+
+try:
+    TIMEOUT = max(5, int(os.environ.get("SOLVER_TIMEOUT", "20") or 20))
+except ValueError:
+    TIMEOUT = 20
+
+
+def _short_err(resp):
+    """مقتطف قصير وآمن من استجابة الخطأ لأغراض السجل بدون كشف أسرار."""
+    if resp is None:
+        return "no response"
+    body = safe_json(resp)
+    if isinstance(body, dict):
+        for key in ("message", "error", "error_description", "detail"):
+            val = body.get(key)
+            if isinstance(val, str) and val.strip():
+                return f"HTTP {resp.status_code}: {val.strip()[:140]}"
+    text = (getattr(resp, "text", "") or "").strip().replace("\n", " ")
+    if text:
+        return f"HTTP {resp.status_code}: {text[:120]}"
+    return f"HTTP {resp.status_code}"
 
 UA_CHROME = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -83,10 +128,11 @@ class _Hooks:
 
 
 class QureoClient(_Hooks):
-    BASE = "https://me-tp.qureo.education/api/study"
-    LOGIN = "https://me-portal.qureo.education/oauth2/password-login"
-    USERINFO = "https://me-portal.qureo.education/oauth2/userinfo"
-    TP_HOME = "https://me-tp.qureo.education/"
+    BASE = os.environ.get("QUREO_BASE_URL", "https://me-tp.qureo.education/api/study").rstrip("/")
+    LOGIN = os.environ.get("QUREO_LOGIN_URL", "https://me-portal.qureo.education/oauth2/password-login")
+    USERINFO = os.environ.get("QUREO_USERINFO_URL", "https://me-portal.qureo.education/oauth2/userinfo")
+    TP_HOME = os.environ.get("QUREO_TP_HOME", "https://me-tp.qureo.education").rstrip("/") + "/"
+    PORTAL_ORIGIN = os.environ.get("QUREO_PORTAL_ORIGIN", "https://me-portal.qureo.education").rstrip("/")
 
     def __init__(self, stop=None, event=None):
         super().__init__(stop=stop, event=event)
@@ -94,26 +140,34 @@ class QureoClient(_Hooks):
         self.session.headers.update({
             "User-Agent": UA_CHROME,
             "Content-Type": "application/json",
-            "origin": "https://me-portal.qureo.education",
-            "referer": "https://me-portal.qureo.education/login",
+            "origin": self.PORTAL_ORIGIN,
+            "referer": f"{self.PORTAL_ORIGIN}/login",
             "accept-language": "en-US,en;q=0.9,ar;q=0.8",
         })
         self.userinfo = {}
         self.courses = []
 
     def login(self, student_id, password):
+        self.emit("info", text=f"POST {self.LOGIN}")
         r = self.session.post(
             self.LOGIN,
             data=json.dumps({"student_id": student_id, "password": password}),
             allow_redirects=False,
             timeout=TIMEOUT,
         )
-        if r.status_code not in (200, 302):
-            raise SolverError("كود الطالب أو كلمة المرور غير صحيحة (منصة Qureo).")
+        self.emit("info", text=f"استجابة بوابة Qureo: HTTP {r.status_code}")
+        if r.status_code not in (200, 302, 303):
+            detail = _short_err(r)
+            self.emit("err", text=f"فشل دخول Qureo ({detail})")
+            raise SolverError(f"كود الطالب أو كلمة المرور غير صحيحة (منصة Qureo — HTTP {r.status_code}).")
+        self.emit("info", text=f"GET {self.USERINFO}")
         u = self.session.get(self.USERINFO, timeout=TIMEOUT)
+        self.emit("info", text=f"استجابة بيانات الطالب Qureo: HTTP {u.status_code}")
         self.userinfo = safe_json(u) or {}
         if not self.userinfo.get("id"):
-            raise SolverError("بيانات الطالب غير صحيحة أو الحساب غير مفعّل.")
+            detail = _short_err(u)
+            self.emit("err", text=f"تعذّر قراءة بيانات الطالب Qureo ({detail})")
+            raise SolverError(f"بيانات الطالب غير صحيحة أو الحساب غير مفعّل ({detail}).")
         raw = self.userinfo.get("available_courses") or []
         real = [
             c for c in raw
@@ -121,6 +175,7 @@ class QureoClient(_Hooks):
             and "trial" not in (c.get("content_id") or "").lower()
         ]
         self.courses = real or raw
+        self.emit("info", text=f"المقررات المتاحة على Qureo: {len(self.courses)} مادة.")
         return self.userinfo
 
     def is_grade_two(self):
@@ -141,17 +196,21 @@ class QureoClient(_Hooks):
         return None
 
     def _select_course(self, content_id):
+        parsed_tp = urlparse(self.TP_HOME)
+        tp_origin = f"{parsed_tp.scheme}://{parsed_tp.netloc}" if parsed_tp.netloc else "https://me-tp.qureo.education"
         self.session.headers.update({
-            "origin": "https://me-tp.qureo.education",
+            "origin": tp_origin,
             "referer": self.TP_HOME,
         })
-        self.session.cookies.set(
-            "student_selected_content_id", content_id, domain="me-tp.qureo.education"
-        )
-        self.session.get(
+        if parsed_tp.netloc:
+            self.session.cookies.set(
+                "student_selected_content_id", content_id, domain=parsed_tp.netloc
+            )
+        r_tp = self.session.get(
             f"{self.TP_HOME}?content_id={content_id}", allow_redirects=False, timeout=TIMEOUT
         )
-        self.session.get(f"{self.BASE}/students/me", allow_redirects=True, timeout=TIMEOUT)
+        r_me = self.session.get(f"{self.BASE}/students/me", allow_redirects=True, timeout=TIMEOUT)
+        self.emit("info", text=f"تفعيل المقرر {content_id}: TP HTTP {r_tp.status_code}, ME HTTP {r_me.status_code}")
 
     def _get_section_id(self, content_id):
         data = safe_json(self.session.get(f"{self.BASE}/courses/{content_id}", timeout=TIMEOUT)) or {}
@@ -633,7 +692,7 @@ class QureoClient(_Hooks):
             self.check()
             progress_cb(label, idx, total)
             ch_id = ch["id"]
-            ch_url = f"https://me-tp.qureo.education/chapter/{ch_id}"
+            ch_url = f"{self.TP_HOME}chapter/{ch_id}"
             self.emit(
                 "chapter",
                 label=label,
@@ -651,8 +710,8 @@ class QureoClient(_Hooks):
                 self._solve_chapter(ch_id, is_review, default_lang, content_id=content_id, force=force, cam=cam)
             except Canceled:
                 raise
-            except Exception:
-                pass
+            except Exception as exc:
+                self.emit("warn", text=f"تنبيه في الفصل {idx} ({_title(ch, str(ch_id))}): {exc}")
             if cam is not None:
                 shot_after = cam.capture_url(ch_url, wait_sec=1.0)
                 if shot_after:
@@ -669,7 +728,7 @@ class QureoClient(_Hooks):
 
         stats = self._get_course_stats(section_id, total)
         if cam is not None:
-            course_url = f"https://me-tp.qureo.education/course/{content_id}"
+            course_url = f"{self.TP_HOME}course/{content_id}"
             final_shot = cam.capture_url(course_url, wait_sec=2.2)
             if final_shot:
                 stats["final_screenshot"] = final_shot
@@ -690,8 +749,8 @@ class QureoClient(_Hooks):
 
 
 class SPXClient(_Hooks):
-    BASE = "https://egy.app.spx-learning-square.com/api/v1"
-    ORIGIN = "https://egy.app.spx-learning-square.com"
+    BASE = os.environ.get("SPX_BASE_URL", "https://egy.app.spx-learning-square.com/api/v1").rstrip("/")
+    ORIGIN = os.environ.get("SPX_ORIGIN", "https://egy.app.spx-learning-square.com").rstrip("/")
 
     def __init__(self, stop=None, event=None):
         super().__init__(stop=stop, event=event)
@@ -707,21 +766,31 @@ class SPXClient(_Hooks):
         self.subjects = []
 
     def login(self, login_id, password):
+        url = f"{self.BASE}/auth/login"
+        self.emit("info", text=f"POST {url}")
         r = self.session.post(
-            f"{self.BASE}/auth/login",
+            url,
             json={"login_id": login_id, "password": password},
             timeout=TIMEOUT,
         )
         body = safe_json(r) or {}
+        self.emit("info", text=f"استجابة SPX Login: HTTP {r.status_code}")
         if r.status_code != 200 or not body.get("success"):
-            raise SolverError("تعذّر تسجيل الدخول إلى منصة الثقافة المالية.")
-        me = safe_json(self.session.get(f"{self.BASE}/auth/me", timeout=TIMEOUT)) or {}
+            detail = _short_err(r)
+            self.emit("err", text=f"فشل دخول SPX ({detail})")
+            raise SolverError(f"تعذّر تسجيل الدخول إلى منصة الثقافة المالية ({detail}).")
+        me_r = self.session.get(f"{self.BASE}/auth/me", timeout=TIMEOUT)
+        me = safe_json(me_r) or {}
         userinfo = me.get("data") or body.get("data") or {}
         if not userinfo.get("id"):
+            detail = _short_err(me_r)
+            self.emit("err", text=f"تعذّر قراءة بيانات SPX ({detail})")
             raise SolverError("بيانات الثقافة المالية غير متوفرة لهذا الحساب.")
-        raw = (safe_json(self.session.get(f"{self.BASE}/subjects", timeout=TIMEOUT)) or {}).get("data") or []
+        subj_r = self.session.get(f"{self.BASE}/subjects", timeout=TIMEOUT)
+        raw = (safe_json(subj_r) or {}).get("data") or []
         valid = [s for s in raw if s.get("kind") != "game" and (s.get("total_items") or 0) > 0]
         self.subjects = valid or [s for s in raw if s.get("kind") != "game"]
+        self.emit("info", text=f"مواد SPX المتاحة: {len(self.subjects)}")
         return userinfo
 
     def _get_curriculum(self, subject_id):
@@ -899,14 +968,17 @@ class SPXClient(_Hooks):
                     else:
                         break
                 except requests.exceptions.Timeout:
+                    self.emit("warn", text=f"مهلة الاتصال انتهت في {item_type} {item_id}، إعادة محاولة…")
                     time.sleep(1)
                     continue
                 except Canceled:
                     raise
-                except Exception:
+                except Exception as exc:
+                    self.emit("err", text=f"خطأ أثناء حل عنصر SPX ({item_type} {item_id}): {exc}")
                     break
 
                 if not ok:
+                    self.emit("warn", text=f"توقّف العنصر {item_type} ({item_id}) بدون إكمال.")
                     break
                 time.sleep(per_item_wait)
 
@@ -930,8 +1002,8 @@ class SPXClient(_Hooks):
 # ======================= محرك TOFAS (Sprix Portal) =======================
 
 _TOFAS_CACHE_LOCK = threading.Lock()
-import os as _os
-_TOFAS_CACHE_PATH = (Path("/tmp") if _os.environ.get("VERCEL") else Path(__file__).resolve().parent) / ".tofas_cache"
+_TOFAS_CACHE_PATH = Path(__file__).resolve().parent / ".tofas_cache"
+_TOFAS_TMP_CACHE_PATH = Path(tempfile.gettempdir()) / "madel_tofas_cache.json"
 
 TOFAS_TESTS = {
     "java_ar": [f"t-js-l1-ar-{i}" for i in range(1, 6)],
@@ -941,35 +1013,42 @@ TOFAS_TESTS = {
 
 def _read_tofas_cache():
     with _TOFAS_CACHE_LOCK:
-        if _TOFAS_CACHE_PATH.exists():
-            try:
-                return json.loads(_TOFAS_CACHE_PATH.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                pass
-        return {}
+        merged = {}
+        for p in (_TOFAS_CACHE_PATH, _TOFAS_TMP_CACHE_PATH):
+            if p.exists():
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        merged.update(data)
+                except (json.JSONDecodeError, OSError):
+                    pass
+        return merged
 
 
 def _write_tofas_cache(data):
     with _TOFAS_CACHE_LOCK:
-        try:
-            existing = {}
-            if _TOFAS_CACHE_PATH.exists():
+        existing = {}
+        for p in (_TOFAS_CACHE_PATH, _TOFAS_TMP_CACHE_PATH):
+            if p.exists():
                 try:
-                    existing = json.loads(_TOFAS_CACHE_PATH.read_text(encoding="utf-8"))
+                    cur = json.loads(p.read_text(encoding="utf-8"))
+                    if isinstance(cur, dict):
+                        existing.update(cur)
                 except (json.JSONDecodeError, OSError):
-                    existing = {}
-            existing.update(data)
-            _TOFAS_CACHE_PATH.write_text(
-                json.dumps(existing, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-        except OSError:
-            pass
+                    pass
+        existing.update(data)
+        payload = json.dumps(existing, ensure_ascii=False, indent=2)
+        for p in (_TOFAS_CACHE_PATH, _TOFAS_TMP_CACHE_PATH):
+            try:
+                p.write_text(payload, encoding="utf-8")
+                break
+            except OSError:
+                continue
 
 
 class TofasClient(_Hooks):
-    API = "https://egy.learning.programming-sc.com"
-    MODE = "practice"
+    API = os.environ.get("TOFAS_API_URL", "https://egy.learning.programming-sc.com").rstrip("/")
+    MODE = os.environ.get("TOFAS_MODE", "practice")
     UA_MOBILE = (
         "Mozilla/5.0 (Linux; Android 14; Infinix X6531B) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
@@ -988,16 +1067,22 @@ class TofasClient(_Hooks):
     def login(self, student_id, password):
         self.check()
         self.session.headers["referer"] = f"{self.API}/login"
+        url = f"{self.API}/api/auth/login"
+        self.emit("info", text=f"POST {url}")
         r = self.session.post(
-            f"{self.API}/api/auth/login",
+            url,
             json={"username": student_id, "password": password},
             timeout=TIMEOUT,
         )
+        self.emit("info", text=f"استجابة TOFAS Login: HTTP {r.status_code}")
         if r.status_code != 200:
-            raise SolverError("كود الطالب أو كلمة المرور غير صحيحة (منصة TOFAS).")
+            detail = _short_err(r)
+            self.emit("err", text=f"فشل دخول TOFAS ({detail})")
+            raise SolverError(f"كود الطالب أو كلمة المرور غير صحيحة (منصة TOFAS — HTTP {r.status_code}).")
         data = safe_json(r) if r.headers.get("content-type", "").startswith("application/json") else None
         tok = self.session.cookies.get("auth_token") or (data.get("token") if isinstance(data, dict) else None)
         if not tok:
+            self.emit("err", text="منصة TOFAS لم تُرجع auth_token أو token بعد الدخول.")
             raise SolverError("تعذّر الحصول على جلسة الدخول من منصة TOFAS.")
         self.session.headers["cookie"] = f"auth_token={tok}"
         return data if isinstance(data, dict) else {}

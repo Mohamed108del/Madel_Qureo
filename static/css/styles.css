@@ -2781,6 +2781,10 @@ body[data-view="results"] .header-inner > .btn { display: none; }
 
 .option-badges { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; flex-wrap: wrap; }
 
+.console--results { margin-top: 12px; }
+.console--results .console-head { gap: 8px; }
+.console--results .log { max-height: 280px; }
+
 @media (min-width: 680px) {
   .store-hero { grid-template-columns: 1.35fr 1fr; align-items: center; }
   .store-grid { grid-template-columns: repeat(2, 1fr); }

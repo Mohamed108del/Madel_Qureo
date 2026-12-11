@@ -8,11 +8,15 @@
   * النتائج بتتمسح تلقائياً بعد ساعة، والعمليات القديمة بتتقصّر لوحدها.
 """
 
+import json
+import os
 import random
+import tempfile
 import threading
 import time
 import uuid
 from collections import OrderedDict
+from pathlib import Path
 
 import requests
 
@@ -23,8 +27,31 @@ MAX_EVENTS = 240
 JOB_TTL_SEC = 3600
 MAX_JOBS = 400
 MAX_RUNNING = 6
+_TMP_JOB_DIR = Path(tempfile.gettempdir()) / "madel_jobs"
 
 POINTS_LABEL = {"qureo": "الألماس", "spx": "العناصر", "tofas": "الأسئلة"}
+
+
+def _save_job_snapshot(snap):
+    try:
+        _TMP_JOB_DIR.mkdir(parents=True, exist_ok=True)
+        path = _TMP_JOB_DIR / f"{snap['job_id']}.json"
+        path.write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _load_job_snapshot(job_id):
+    safe_id = "".join(ch for ch in str(job_id) if ch.isalnum() or ch in ("_", "-"))
+    if not safe_id:
+        return None
+    path = _TMP_JOB_DIR / f"{safe_id}.json"
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
 
 
 def human_error(exc):
@@ -86,6 +113,7 @@ class Job:
         ]
         self._lock = threading.Lock()
         self._cancel = threading.Event()
+        self._changed = threading.Event()
 
     # ---------- تحكم ----------
     def is_canceled(self):
@@ -93,6 +121,7 @@ class Job:
 
     def cancel(self):
         self._cancel.set()
+        self._changed.set()
 
     # ---------- تحديث ----------
     def log(self, level, text):
@@ -106,6 +135,7 @@ class Job:
             })
             if len(self.events) > MAX_EVENTS:
                 del self.events[: len(self.events) - MAX_EVENTS]
+        self._changed.set()
 
     def set_live_frame(self, frame):
         if not isinstance(frame, dict):
@@ -115,6 +145,7 @@ class Job:
             merged.update(frame)
             merged["ts"] = round(time.time() - self.started_at, 1)
             self.live_frame = merged
+        self._changed.set()
 
     def on_event(self, payload):
         kind = payload.get("kind")
@@ -144,6 +175,8 @@ class Job:
             })
         elif kind == "warn":
             self.log("warn", payload.get("text", ""))
+        elif kind == "err":
+            self.log("err", payload.get("text", ""))
         elif kind == "ok":
             self.log("ok", payload.get("text", ""))
         elif kind == "info":
@@ -160,7 +193,8 @@ class Job:
             for s in self.steps:
                 if s["key"] == key:
                     s.update(fields)
-                    return
+                    break
+        self._changed.set()
 
     def finish(self, status, error=None, result=None):
         with self._lock:
@@ -170,6 +204,8 @@ class Job:
             self.error = error
             if result is not None:
                 self.result = result
+        self._changed.set()
+        _save_job_snapshot(self.snapshot())
 
     def snapshot(self):
         with self._lock:
@@ -212,6 +248,12 @@ class JobManager:
         with self._lock:
             return self._jobs.get(job_id)
 
+    def get_snapshot(self, job_id):
+        job = self.get(job_id)
+        if job is not None:
+            return job.snapshot()
+        return _load_job_snapshot(job_id)
+
     def _prune_locked(self):
         cutoff = time.time() - JOB_TTL_SEC
         dead = [j.id for j in self._jobs.values() if j.finished_at and j.finished_at < cutoff]
@@ -221,6 +263,7 @@ class JobManager:
             self._jobs.popitem(last=False)
 
     def start(self, job, student_id=None, password=None):
+        _save_job_snapshot(job.snapshot())
         thread = threading.Thread(
             target=_runner,
             args=(job, student_id, password),
@@ -228,6 +271,7 @@ class JobManager:
             daemon=True,
         )
         thread.start()
+        return thread
 
 
 # ======================= التنفيذ =======================
@@ -294,7 +338,7 @@ def _run_qureo(job, tasks, student_id, password):
     job.log("ok", f"تم الدخول على حساب Qureo{f' — {name}' if name else ''}.")
 
     cam = LiveCamCapture(log_fn=job.log)
-    cam.start(client.session.cookies, base_origin="https://me-tp.qureo.education")
+    cam.start(client.session.cookies, base_origin=client.TP_HOME.rstrip("/"))
     try:
         for task in tasks:
             if job.is_canceled():

@@ -8,14 +8,16 @@ FastAPI صغيرة: بتخدم الواجهة الثابتة (مفيش build ste
 """
 
 import base64
+import json
 import os
+import time
 from pathlib import Path
 from typing import List, Optional
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -180,8 +182,7 @@ def approve_order(order_id: str, token: str):
     )
 
 
-@app.post("/api/jobs")
-def start_job(payload: StartRequest):
+def _prepare_job(payload: StartRequest):
     if manager.running_count() >= MAX_RUNNING:
         raise HTTPException(
             status_code=429,
@@ -210,9 +211,7 @@ def start_job(payload: StartRequest):
             )
 
     if payload.demo:
-        job = manager.create(plan, demo=True, label=label)
-        manager.start(job)
-        return {"job_id": job.id, "demo": True, "label": label}
+        return manager.create(plan, demo=True, label=label), None, None
 
     student_id = (payload.student_id or "").strip()
     password = payload.password or ""
@@ -222,16 +221,54 @@ def start_job(payload: StartRequest):
         raise HTTPException(status_code=400, detail="اكتب كلمة المرور.")
 
     job = manager.create(plan, demo=False, label=label, masked_student=mask_student(student_id))
+    return job, student_id, password
+
+
+@app.post("/api/jobs")
+def start_job(payload: StartRequest):
+    job, student_id, password = _prepare_job(payload)
     manager.start(job, student_id, password)
-    return {"job_id": job.id, "demo": False, "label": label}
+    return {"job_id": job.id, "demo": job.demo, "label": job.label}
+
+
+@app.post("/api/jobs/stream")
+def stream_job(payload: StartRequest):
+    job, student_id, password = _prepare_job(payload)
+    worker = manager.start(job, student_id, password)
+
+    def _event_stream():
+        last_sent = 0.0
+        yield json.dumps(job.snapshot(), ensure_ascii=False) + "\n"
+        while worker.is_alive() or job.status == "running":
+            job._changed.wait(timeout=0.45)
+            job._changed.clear()
+            now = time.time()
+            if job.status == "running" and now - last_sent < 0.25:
+                continue
+            last_sent = now
+            yield json.dumps(job.snapshot(), ensure_ascii=False) + "\n"
+            if job.status != "running":
+                break
+        if job.status == "running":
+            worker.join(timeout=2)
+        yield json.dumps(job.snapshot(), ensure_ascii=False) + "\n"
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="application/x-ndjson",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.get("/api/jobs/{job_id}")
 def get_job(job_id: str):
-    job = manager.get(job_id)
-    if job is None:
+    snap = manager.get_snapshot(job_id)
+    if snap is None:
         raise HTTPException(status_code=404, detail="العملية مش موجودة أو انتهت صلاحيتها.")
-    return job.snapshot()
+    return snap
 
 
 @app.post("/api/jobs/{job_id}/cancel")

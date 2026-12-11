@@ -33,6 +33,8 @@
     jobId: null,
     job: null,
     pollTimer: null,
+    streaming: false,
+    streamAbort: null,
     renderedEvents: 0,
     stepNodes: {},
     starting: false
@@ -403,6 +405,57 @@
     });
   }
 
+  function resetProgressUI() {
+    state.renderedEvents = 0;
+    state.stepNodes = {};
+    $("#log").innerHTML = "";
+    $("#step-list").innerHTML = "";
+    $("#ring-fg").style.strokeDashoffset = String(C);
+    $("#ring-num").textContent = "0%";
+    $("#elapsed").textContent = "00:00";
+    $("#progress-title").textContent = "جاري الحل…";
+    $("#progress-sub").textContent = "جاري الاتصال بالسيرفر…";
+    setCancelState("idle");
+  }
+
+  function startViaPolling(body) {
+    return api("/api/jobs", { method: "POST", body: JSON.stringify(body) })
+      .then(function (data) {
+        $("#password").value = "";
+        setBusy(false);
+        loadStore();
+        go("#/progress/" + data.job_id);
+      })
+      .catch(function (error) {
+        setBusy(false);
+        setFormError(error.message);
+      });
+  }
+
+  function applyStreamSnapshot(snap, stateBox) {
+    if (!snap || !snap.job_id) return;
+    if (!stateBox.opened) {
+      stateBox.opened = true;
+      state.jobId = snap.job_id;
+      state.job = snap;
+      resetProgressUI();
+      history.replaceState(null, "", "#/progress/" + snap.job_id);
+      showView("progress");
+      setTitle("جاري الحل");
+    }
+    state.job = snap;
+    renderProgress(snap);
+    if (snap.status !== "running" && !stateBox.finished) {
+      stateBox.finished = true;
+      state.streaming = false;
+      state.streamAbort = null;
+      history.replaceState(null, "", "#/results/" + snap.job_id);
+      showView("results");
+      setTitle("النتيجة");
+      renderResults(snap);
+    }
+  }
+
   function submitStart(event) {
     event.preventDefault();
     if (state.starting) return;
@@ -428,17 +481,96 @@
       body.password = password;
     }
 
+    if (typeof window.ReadableStream !== "function" || typeof window.TextDecoder !== "function") {
+      setBusy(true);
+      startViaPolling(body);
+      return;
+    }
+
     setBusy(true);
-    api("/api/jobs", { method: "POST", body: JSON.stringify(body) })
-      .then(function (data) {
+    stopPolling();
+    if (state.streamAbort) {
+      try { state.streamAbort.abort(); } catch (_) {}
+    }
+    var controller = typeof AbortController === "function" ? new AbortController() : null;
+    state.streamAbort = controller;
+    state.streaming = true;
+
+    fetch("/api/jobs/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: controller ? controller.signal : undefined
+    })
+      .then(function (res) {
+        if (!res.ok) {
+          return res.json().catch(function () { return {}; }).then(function (errBody) {
+            var message = errBody && errBody.detail;
+            if (Array.isArray(message)) message = "البيانات المرسلة ناقصة أو غير صحيحة.";
+            throw new Error(message || "حصلت مشكلة في الاتصال بالسيرفر.");
+          });
+        }
+        if (!res.body || !res.body.getReader) {
+          state.streaming = false;
+          throw new Error("STREAM_UNSUPPORTED");
+        }
         $("#password").value = "";
         setBusy(false);
         loadStore();
-        go("#/progress/" + data.job_id);
+
+        var reader = res.body.getReader();
+        var decoder = new TextDecoder("utf-8");
+        var buffer = "";
+        var stateBox = { opened: false, finished: false };
+
+        function pump() {
+          return reader.read().then(function (chunk) {
+            if (chunk.value) {
+              buffer += decoder.decode(chunk.value, { stream: !chunk.done });
+              var lines = buffer.split("\n");
+              buffer = lines.pop() || "";
+              lines.forEach(function (line) {
+                var trimmed = line.trim();
+                if (!trimmed) return;
+                try {
+                  applyStreamSnapshot(JSON.parse(trimmed), stateBox);
+                } catch (_) {}
+              });
+            }
+            if (chunk.done) {
+              if (buffer.trim()) {
+                try { applyStreamSnapshot(JSON.parse(buffer.trim()), stateBox); } catch (_) {}
+              }
+              state.streaming = false;
+              state.streamAbort = null;
+              if (!stateBox.finished && state.job && state.job.job_id) {
+                if (state.job.status !== "running") {
+                  applyStreamSnapshot(state.job, stateBox);
+                } else {
+                  beginProgress(state.job.job_id);
+                }
+              }
+              return;
+            }
+            return pump();
+          });
+        }
+
+        return pump();
       })
       .catch(function (error) {
+        state.streaming = false;
+        state.streamAbort = null;
+        if (error && error.message === "STREAM_UNSUPPORTED") {
+          startViaPolling(body);
+          return;
+        }
         setBusy(false);
-        setFormError(error.message);
+        if (state.jobId && document.body.getAttribute("data-view") === "progress") {
+          showFatal((error && error.message) || "انقطع البث مع السيرفر.");
+        } else {
+          setFormError((error && error.message) || "حصلت مشكلة في الاتصال بالسيرفر.");
+        }
       });
   }
 
@@ -452,20 +584,15 @@
   }
 
   function beginProgress(jobId) {
+    if (state.streaming && state.jobId === jobId) {
+      if (state.job) renderProgress(state.job);
+      return;
+    }
     if (state.jobId === jobId && state.pollTimer) return;
     stopPolling();
     state.jobId = jobId;
     state.job = null;
-    state.renderedEvents = 0;
-    state.stepNodes = {};
-    $("#log").innerHTML = "";
-    $("#step-list").innerHTML = "";
-    $("#ring-fg").style.strokeDashoffset = String(C);
-    $("#ring-num").textContent = "0%";
-    $("#elapsed").textContent = "00:00";
-    $("#progress-title").textContent = "جاري الحل…";
-    $("#progress-sub").textContent = "جاري الاتصال بالسيرفر…";
-    setCancelState("idle");
+    resetProgressUI();
 
     poll(jobId);
     state.pollTimer = setInterval(function () { poll(jobId); }, 900);
@@ -668,7 +795,15 @@
     if (!state.jobId) return;
     setCancelState("pending");
     api("/api/jobs/" + state.jobId + "/cancel", { method: "POST" })
-      .catch(function () { setCancelState("idle"); });
+      .catch(function () {
+        if (state.streamAbort) {
+          try { state.streamAbort.abort(); } catch (_) {}
+          state.streaming = false;
+          setCancelState("done");
+          return;
+        }
+        setCancelState("idle");
+      });
   }
 
   function showFatal(message) {
@@ -681,6 +816,10 @@
 
   function loadResults(jobId) {
     var host = $("#results-body");
+    if (state.job && state.job.job_id === jobId && state.job.status !== "running") {
+      renderResults(state.job);
+      return;
+    }
     host.innerHTML = "";
     host.appendChild(el("p", { class: "empty-note", text: "جاري تحميل النتيجة…" }));
     api("/api/jobs/" + jobId)
@@ -822,6 +961,42 @@
           src: result.final_screenshot,
           alt: "النتيجة النهائية من داخل موقع Qureo"
         })
+      ]));
+    }
+
+    var events = job.events || [];
+    if (events.length) {
+      var logItems = events.map(function (ev) {
+        return el("li", { "data-level": ev.level || "info" }, [
+          el("span", { class: "log-t", text: fmtClock(ev.t) }),
+          el("span", { class: "log-tag", text: levelTag(ev.level) }),
+          el("span", { class: "log-text", text: ev.text })
+        ]);
+      });
+      var copyBtn = el("button", {
+        type: "button",
+        class: "btn btn-soft btn-xs",
+        text: "نسخ السجل",
+        onclick: function () {
+          var dump = events.map(function (ev) {
+            return "[" + fmtClock(ev.t) + "] " + levelTag(ev.level) + " " + ev.text;
+          }).join("\n");
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(dump).then(function () {
+              copyBtn.textContent = "تم النسخ ✓";
+              setTimeout(function () { copyBtn.textContent = "نسخ السجل"; }, 1800);
+            }).catch(function () {});
+          }
+        }
+      });
+      host.appendChild(el("div", { class: "panel console console--results" }, [
+        el("div", { class: "console-head" }, [
+          el("span", { class: "live-dot" }),
+          el("span", { class: "console-title", text: "LOG SHOW — سجل الاتصال والتنفيذ" }),
+          el("span", { class: "console-meta", text: events.length + " LINES" }),
+          copyBtn
+        ]),
+        el("ul", { class: "log" }, logItems)
       ]));
     }
 
